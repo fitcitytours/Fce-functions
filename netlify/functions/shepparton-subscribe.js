@@ -1,23 +1,33 @@
 // netlify/functions/shepparton-subscribe.js
-// Subscribes a landing-page signup to the "Shepparton Running Festival" (undated, general) MailerLite group.
+// Adds an email to the "Shepparton Running Festival" MailerLite group.
+// Replaces the existing file in fitcitytours/fce-functions: the only change is CORS
+// (the old version had no Access-Control headers or OPTIONS handling, so a browser
+// POST from shepp.run would be blocked).
 const MAILERLITE_API_KEY = process.env.MAILERLITE_API_KEY;
 const GROUP_ID = "63734096901179349"; // Shepparton Running Festival (general, undated)
 
+const ALLOWED_ORIGINS = ["https://shepp.run", "https://www.shepp.run"];
+
 exports.handler = async (event) => {
-  if (event.httpMethod !== "POST") {
-    return { statusCode: 405, body: "Method Not Allowed" };
-  }
+  const origin = (event.headers && (event.headers.origin || event.headers.Origin)) || "";
+  const headers = {
+    "Access-Control-Allow-Origin": ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0],
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+    "Vary": "Origin",
+  };
+
+  if (event.httpMethod === "OPTIONS") return { statusCode: 204, headers, body: "" };
+  if (event.httpMethod !== "POST") return { statusCode: 405, headers, body: "Method Not Allowed" };
 
   let email;
   try {
-    const body = JSON.parse(event.body);
-    email = (body.email || "").trim();
+    email = (JSON.parse(event.body).email || "").trim();
   } catch (e) {
-    return { statusCode: 400, body: JSON.stringify({ error: "Invalid request body" }) };
+    return { statusCode: 400, headers, body: JSON.stringify({ error: "Invalid request body" }) };
   }
-
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return { statusCode: 400, body: JSON.stringify({ error: "Invalid email" }) };
+    return { statusCode: 400, headers, body: JSON.stringify({ error: "Invalid email" }) };
   }
 
   try {
@@ -25,24 +35,17 @@ exports.handler = async (event) => {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        "Accept": "application/json",
         "Authorization": `Bearer ${MAILERLITE_API_KEY}`,
       },
-      body: JSON.stringify({
-        email,
-        groups: [GROUP_ID],
-      }),
+      body: JSON.stringify({ email, groups: [GROUP_ID] }),
     });
-
     if (!response.ok) {
       const errText = await response.text();
-      return { statusCode: response.status, body: JSON.stringify({ error: errText }) };
+      return { statusCode: 502, headers, body: JSON.stringify({ error: "MailerLite error", detail: errText }) };
     }
-
-    return {
-      statusCode: 200,
-      body: JSON.stringify({ success: true }),
-    };
+    return { statusCode: 200, headers, body: JSON.stringify({ success: true }) };
   } catch (err) {
-    return { statusCode: 500, body: JSON.stringify({ error: err.message }) };
+    return { statusCode: 500, headers, body: JSON.stringify({ error: "Server error" }) };
   }
 };
